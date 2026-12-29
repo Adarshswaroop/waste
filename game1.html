@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Waste to Waste Management</title>
+<meta name="claude:search" content="An educational browser game about water and waste management, in English and Hindi. The player sorts waste into four bins, turns sewer pipes to link homes to a treatment plant, and runs the plant. A river at the bottom gets cleaner or dirtier with each choice.">
+<meta name="description" content="Sort the waste, fix the sewers and run the treatment plant to bring a town's river back to life.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><path d='M16 2C10 11 6 15 6 20a10 10 0 0 0 20 0c0-5-4-9-10-18z' fill='%231b8a9e'/></svg>">
+<style>
+/* The page is a slice through the town: sky, soil with pipes, river. */
+:root{
+  --sky:#bfe4ee; --soil:#5a2a27; --soil-deep:#431d1c; --soil-line:#8a4a41;
+  --pipe:#f6b92f; --water:#1b8a9e; --ink:#1c2b36; --paper:#ffffff;
+  --wet:#2f8f4e; --dry:#2468b4; --san:#c8323c; --special:#33363d;
+  --display:"Baloo 2","Trebuchet MS",sans-serif; --body:"Mukta","Segoe UI",system-ui,sans-serif;
+}
+*{box-sizing:border-box;margin:0}
+[hidden]{display:none!important}
+body{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;background:var(--soil);color:#fff;font:400 18px/1.5 var(--body)}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid #fff;outline-offset:3px;box-shadow:0 0 0 7px var(--ink)}
+h1,h2,h3{font-family:var(--display);font-weight:800;line-height:1.05;text-wrap:balance}
+
+header{position:sticky;top:0;z-index:5;background:var(--sky);color:var(--ink);padding:10px max(16px,calc((100vw - 980px)/2));display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+.brand{font:800 24px/1 var(--display)}
+.meter{flex:1 1 200px;display:flex;align-items:center;gap:10px;font-weight:600;font-size:16px}
+.track{flex:1;height:14px;border-radius:7px;background:#fff;overflow:hidden;min-width:70px}
+.fill{height:100%;background:var(--water);transition:width .5s}
+#healthNum{min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}
+.opts{display:flex;gap:6px}
+.opts button{min-height:44px;padding:0 12px;border-radius:6px;font-weight:600;font-size:16px}
+.opts button:hover{background:#fff8}
+.opts button[aria-pressed=true]{background:var(--ink);color:#fff}
+header :focus-visible{outline-color:var(--ink);box-shadow:none}
+
+.town{display:block;width:100%;height:clamp(60px,13vh,120px);background:var(--sky);flex:none}
+main:focus{outline:0;box-shadow:none}
+main{flex:1;width:100%;max-width:980px;margin:0 auto;padding:24px 16px 28px}
+canvas{display:block;width:100%;height:clamp(110px,23vh,210px);flex:none}
+
+.intro{max-width:640px}
+.intro h1{font-size:clamp(42px,8vw,72px)}
+.intro h2{font-size:clamp(32px,6vw,52px)}
+.intro p{margin:14px 0;max-width:60ch}
+.steps{padding-left:1.3em;margin:14px 0}
+.steps li{margin:6px 0}
+.steps li::marker{font:800 20px var(--display);color:var(--pipe)}
+.go{background:var(--pipe);color:var(--ink);font:800 21px/1 var(--display);padding:17px 26px 14px;border-radius:8px;margin-top:8px}
+.go:hover{background:#ffcd5c}.go:active{transform:translateY(2px)}
+.go:disabled{background:var(--soil-line);color:#f3dcd7;cursor:not-allowed}
+
+.bar{display:flex;justify-content:space-between;align-items:baseline;gap:16px;flex-wrap:wrap;margin-bottom:12px}
+.bar h2{font-size:28px}
+.count{font-weight:600;font-variant-numeric:tabular-nums}
+.msg{min-height:58px;margin:12px 0;padding:2px 0 2px 14px;border-left:6px solid var(--soil-line);max-width:75ch}
+.msg.good{border-color:#7ed08f}.msg.bad{border-color:#ff9d86}
+
+/* Level 1 */
+.belt{position:relative;height:150px;background:var(--soil-deep);border-radius:8px 0 0 8px;overflow:hidden;touch-action:none}
+.belt::before{content:"";position:absolute;left:0;right:56px;bottom:20px;height:12px;background:repeating-linear-gradient(90deg,#a3685d 0 26px,#7a433b 26px 30px)}
+.belt::after{content:"";position:absolute;right:0;top:0;bottom:0;width:52px;background:repeating-linear-gradient(90deg,#20100f 0 8px,#8d8f92 8px 13px)}
+.item{position:absolute;left:0;bottom:32px;width:126px;text-align:center;cursor:grab;z-index:2;user-select:none;touch-action:none;will-change:transform}
+.item.drag{cursor:grabbing;pointer-events:none}
+.item b{display:block;font-size:50px;line-height:1.15;font-weight:400}
+.item span{display:inline-block;font-weight:600;font-size:16px;line-height:1.2;background:#fff;color:var(--ink);border-radius:4px;padding:3px 8px}
+.beltwrap{position:relative}
+.bins{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-top:14px}
+.bin{min-height:104px;padding:12px 8px;border-radius:4px 4px 16px 16px;border-top:10px solid #fff5;text-align:center;line-height:1.2}
+.bin strong{display:block;font:800 20px/1.15 var(--display)}
+.bin small{font-size:15px}
+.bin:hover,.bin.over{border-top-color:#fff}
+.bin.right{animation:pop .35s}
+@keyframes pop{40%{transform:scale(1.06)}}
+
+/* Level 2 */
+.pipes{display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap}
+.gridwrap{width:min(100%,calc((100vh - 490px)*var(--r)),540px);min-width:min(100%,330px)}
+.grid{display:grid;background:var(--soil-deep);border-radius:6px;overflow:hidden}
+.tile{padding:0;aspect-ratio:1;border:1px solid var(--soil)}
+.tile:hover{background:#6b3530}
+.tile:focus-visible{outline-offset:-4px;box-shadow:none}
+.tile svg{display:block;width:100%;height:100%;transition:transform .18s}
+.tile path{stroke:#d9b98a;stroke-width:26;fill:none;stroke-linecap:butt}
+.tile circle{fill:#d9b98a}.tile.wet circle{fill:var(--pipe)}
+.tile .core{stroke-linejoin:round;stroke:#6d4b36;stroke-width:12}
+.tile.wet path{stroke:var(--pipe)}.tile.wet .core{stroke:#46c4d9}
+.tile.leak{background:#8c3f2b}
+.ends{display:grid;text-align:center;font-size:30px;line-height:1.3;min-height:42px}
+.ends span small{display:block;font-size:14px;font-weight:600;line-height:1.1}
+.side{flex:1 1 230px}
+
+/* Level 3 */
+.sample{display:flex;gap:20px;align-items:center;flex-wrap:wrap;background:var(--soil-deep);padding:14px 16px;border-radius:8px}
+.jar{width:104px;height:112px;flex:none}
+.sample h3{font-size:24px;margin-bottom:6px}
+.found{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:4px 18px;font-weight:600}
+.stages{display:grid;grid-template-columns:repeat(5,1fr);margin-top:16px;position:relative}
+.stage{position:relative;padding:12px 10px 14px;min-height:148px;text-align:left;background:#6e3732;border-left:3px solid var(--soil);line-height:1.25;display:flex;flex-direction:column}
+.stage:hover{background:#7d423b}
+.stage strong{font:800 18px/1.15 var(--display)}
+.stage small{font-size:15px;margin-top:4px}
+.stage em{margin-top:auto;padding-top:8px;font-style:normal;font-weight:600;font-size:15px}
+.stage[aria-pressed=true]{background:var(--pipe);color:var(--ink)}
+.stage.active{box-shadow:inset 0 -10px 0 #46c4d9}
+.actions{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:12px}
+
+.home{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,380px);gap:40px;align-items:center}
+.home h1{font-size:clamp(40px,6vw,64px)}
+.jobs{list-style:none;padding:0;margin:16px 0}
+.jobs li{margin:8px 0;padding-left:30px;position:relative}
+.jobs li::before{content:"";position:absolute;left:0;top:4px;width:18px;height:18px;border-radius:4px;background:var(--c)}
+.j0{--c:#2f8f4e;--on:#fff}.j1{--c:#f6b92f;--on:#1c2b36}.j2{--c:#46c4d9;--on:#1c2b36}
+.map{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.map button{aspect-ratio:1;border-radius:8px;background:var(--c);color:var(--on);font:800 24px/1 var(--display);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.map button:hover:enabled{filter:brightness(1.12)}
+.map button:disabled{background:var(--soil-deep);color:#c79c95;border-bottom:5px solid var(--c);cursor:not-allowed}
+.map small{font-size:14px;line-height:14px;min-height:14px;letter-spacing:-1px}
+.quiet{min-height:44px;padding:0 14px;border-radius:8px;box-shadow:inset 0 0 0 2px #b98279;font-weight:600}
+.quiet:hover{background:var(--soil-line)}
+.quiet:focus-visible{box-shadow:inset 0 0 0 2px #b98279,0 0 0 7px var(--ink)}
+.bar{align-items:center}.bar h2{flex:1 1 auto}
+.lives{font-size:20px;white-space:nowrap}.lives i{opacity:.22;font-style:normal;filter:grayscale(1)}
+.clock{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.clock>div{flex:1;height:12px;border-radius:6px;background:var(--soil-deep);overflow:hidden}
+#sand{height:100%;background:var(--pipe)}.clock.low #sand{background:#ff7a5c}
+.outcome h2{font-size:clamp(40px,8vw,68px)}
+.outcome.won h2{color:#8fe0a0}.outcome.lost h2{color:#ffab98}
+.outcome h3{margin-top:26px}
+.stars{font-size:54px;line-height:1;color:var(--pipe)}.stars i{color:var(--soil-line);font-style:normal}
+.learn{margin:12px 0 18px;padding-left:1.2em;max-width:62ch}
+.learn li{margin:8px 0}
+@media(max-width:640px){
+  body{font-size:17px}
+  .bins{grid-template-columns:1fr 1fr}.bin{min-height:84px}
+  .stages{grid-template-columns:1fr}
+  .stage{min-height:0;display:grid;grid-template-columns:1fr auto;border-left:0;border-top:3px solid var(--soil)}
+  .stage small{grid-column:1/3;grid-row:2}.stage em{margin:0;padding:0}
+  .stage.active{box-shadow:inset 10px 0 0 #46c4d9}
+  .town{height:54px}
+  .home{grid-template-columns:minmax(0,1fr);gap:26px}
+  .bar{gap:4px 14px}.bar h2{flex:1 1 50%;font-size:25px}.bar>*{order:2}.bar h2,.bar #quit{order:1}
+  .playing .town{display:none}.playing main{padding-top:12px}
+  .playing .sample{flex-wrap:nowrap;padding:8px 12px;gap:14px}.playing .jar{width:64px;height:70px}.sample h3{font-size:20px;margin-bottom:2px}.found{gap:0 12px;font-size:16px}
+  .playing .stages{margin-top:10px}.playing .stage{padding:9px 10px;min-height:46px;align-items:center}
+  .quick .stage small{display:none}.playing .msg{margin:8px 0}
+  header{top:-83px}.brand{font-size:19px;flex-basis:100%}.opts{order:-1;flex-basis:100%}
+}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand" id="brand"></div>
+  <div class="meter"><span id="healthLabel"></span><div class="track" aria-hidden="true"><div class="fill" id="fill"></div></div><span id="healthNum"></span></div>
+  <div class="opts">
+    <button id="langBtn"></button>
+    <button id="calmBtn" aria-pressed="false"></button>
+    <button id="soundBtn" aria-pressed="true"></button>
+  </div>
+</header>
+<svg class="town" viewBox="0 0 1200 120" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+  <g fill="#e0705a"><path d="M60 120V62h90v58z"/><path d="M640 120V48h70v72z"/><path d="M930 120V66h110v54z"/></g>
+  <g fill="#fff"><path d="M150 120V78h80v42z"/><path d="M420 120V56h84v64z"/><path d="M710 120V74h96v46z"/></g>
+  <g fill="#f6b92f"><path d="M270 120V44h64v76z"/><path d="M504 120V82h80v38z"/><path d="M1040 120V80h80v40z"/></g>
+  <g fill="#1c2b36"><path d="M284 58h12v14h-12zM308 58h12v14h-12zM284 84h12v14h-12zM308 84h12v14h-12zM76 76h14v14H76zM106 76h14v14h-14zM436 70h14v14h-14zM466 70h14v14h-14zM654 62h12v14h-12zM682 62h12v14h-12zM946 80h14v14h-14zM980 80h14v14h-14zM1012 80h14v14h-14zM180 96h16v24h-16zM748 92h16v28h-16zM1070 96h16v24h-16z"/>
+  <path d="M846 120l6-68h4l-5 68zM896 120l-6-68h-4l5 68zM834 22h74v32h-74z"/></g>
+  <g fill="#2f8f4e"><circle cx="380" cy="86" r="24"/><circle cx="612" cy="92" r="20"/><circle cx="1160" cy="84" r="26"/><circle cx="26" cy="90" r="22"/></g>
+  <path fill="#5a2a27" d="M377 100h6v20h-6zM609 104h6v16h-6zM1157 100h6v20h-6zM23 104h6v16h-6z"/>
+</svg>
+<main id="main" tabindex="-1" ></main>
+<canvas id="river" aria-hidden="true"></canvas>
+<script>
+"use strict";
+/* ---------- Text. Every entry is [English, Hindi]. ---------- */
+const T={
+ brand:["Waste to Waste Management","Waste to Waste Management"],
+ health:["River health","नदी की सेहत"],
+ calm:["No timer","बिना टाइमर"], sound:["Sound","आवाज़"],
+ introP:["Everything this town throws away or flushes ends up in one river. It is nearly dead. Clear 25 levels to bring it back. Each one is faster than the last.","इस शहर का सारा कचरा और गंदा पानी एक ही नदी में जाता है। नदी लगभग मर चुकी है। उसे बचाने के लिए 25 लेवल पार करें। हर लेवल पिछले से तेज़ है।"],
+ s1:["Sort the waste before it falls in the drain","कचरा नाले में गिरने से पहले छाँटें"],
+ s2:["Join the broken sewer pipes","टूटी सीवर पाइप जोड़ें"],
+ s3:["Run the water treatment plant","गंदे पानी का प्लांट चलाएँ"],
+ 
+ l1:["Sort the waste","कचरा छाँटें"],
+ l1p:["Waste is rolling towards the drain. Drag each item into its bin, or just tap the bin. On a keyboard, press 1 to 4.","कचरा नाले की ओर बढ़ रहा है। हर चीज़ को सही डिब्बे में खींचें, या सीधे डिब्बे पर टैप करें। कीबोर्ड पर 1 से 4 दबाएँ।"],
+ l1q:["These are the four streams every Indian home must separate under the Solid Waste Management Rules, 2026.","ठोस कचरा प्रबंधन नियम 2026 के तहत भारत के हर घर को कचरा इन्हीं चार हिस्सों में बाँटना है।"],
+ 
+ l2:["Join the pipes","पाइप जोड़ें"],
+ l2p:["Tap a pipe to turn it. Link every home to the treatment plant, then open the valve.","पाइप घुमाने के लिए उस पर टैप करें। हर घर को प्लांट से जोड़ें, फिर वाल्व खोलें।"],
+ l2q:["Any pipe that carries sewage but ends in soil will leak, and each leak hurts the river. If the timer runs out, sewage overflows and the mission fails.","जिस पाइप में गंदा पानी है पर वह मिट्टी में खुलता है, वह रिसेगा और नदी को नुकसान होगा। समय खत्म होने पर गंदा पानी बह जाएगा और मिशन फेल हो जाएगा।"],
+ 
+ l3:["Run the plant","प्लांट चलाएँ"],
+ l3p:["Each water sample is dirty in a different way. Read what is in it and switch on only the tanks it needs, before the time runs out.","हर नमूने की गंदगी अलग है। देखें उसमें क्या है और समय रहते सिर्फ़ ज़रूरी टैंक चालू करें।"],
+ l3q:["Two things to know. Air tanks grow bacteria that eat dissolved muck, but the bacteria clump into sludge, so the water must settle afterwards. And disinfection fails if the water is still mucky.","दो बातें याद रखें। हवा वाले टैंक में बैक्टीरिया घुली गंदगी खाते हैं, पर वे गाद बन जाते हैं, इसलिए बाद में पानी को ठहरने देना पड़ता है। और पानी गंदा रहे तो कीटाणुनाशक काम नहीं करता।"],
+ 
+ wet:["Wet","गीला"],dry:["Dry","सूखा"],san:["Sanitary","सैनिटरी"],special:["Special care","विशेष देखभाल"],
+ wetS:["becomes compost","खाद बनेगा"],dryS:["gets recycled","रीसायकल होगा"],sanS:["wrapped, kept apart","लपेटकर अलग"],specialS:["goes to safe disposal","सुरक्षित निपटान"],
+ item:["Item","चीज़"],of:["of","/"],
+ fell:["It fell in the drain. It belonged in: ","नाले में गिर गया। इसका सही डिब्बा: "],
+ right:["Right bin. ","सही डिब्बा। "],wrong:["Wrong bin. It belongs in: ","गलत डिब्बा। सही डिब्बा: "],
+ home:["Home","घर"],plant:["Treatment plant","ट्रीटमेंट प्लांट"],
+ over:["Sewage is overflowing","गंदा पानी बह रहा है"],
+ linked:["Homes linked","जुड़े घर"],leaks:["Leaking ends","रिसते सिरे"],
+ valve:["Open the valve","वाल्व खोलें"],
+ noleak:["No leaks. All the sewage reaches the plant.","कोई रिसाव नहीं। सारा गंदा पानी प्लांट तक पहुँचा।"],
+ leaked:["The homes are linked, but some sewage leaked into the soil. Leaks found: ","घर जुड़ गए, पर कुछ पानी मिट्टी में रिस गया। रिसाव: "],
+ 
+ sample:["Sample","नमूना"],release:["Treat the water","पानी साफ़ करें"],nextSample:["Take the next sample","अगला नमूना लें"],
+ 
+ pick:["Switch on the tanks this sample needs.","इस नमूने के लिए ज़रूरी टैंक चालू करें।"],
+ clean:["Clean water, no energy wasted.","साफ़ पानी, बिजली की बर्बादी नहीं।"],
+ left:["Still in the water: ","पानी में अब भी है: "],
+ waste:["Clean, but you ran a tank it did not need: ","पानी साफ़ है, पर यह टैंक बेकार चला: "],
+ alsoWaste:[" Not needed: "," ज़रूरत नहीं थी: "],
+ dead:["Disinfection failed because the water was still mucky. ","पानी गंदा था, इसलिए कीटाणुनाशक बेअसर रहा। "],
+ on:["On","चालू"],off:["Off","बंद"],energy:["Energy","बिजली"],
+ 
+ 
+ 
+ 
+ 
+ 
+ level:["Level","लेवल"],map:["All levels","सभी लेवल"],chances:["Chances left","बचे मौके"],stars:["stars","सितारे"],secs:["Seconds left: ","बचे सेकंड: "],
+ play:["Play level","खेलें लेवल"],begin:["Start mission","मिशन शुरू करें"],next:["Next level","अगला लेवल"],retry:["Retry","फिर कोशिश करें"],seeResult:["See the result","नतीजा देखें"],
+ g0:["You have 3 chances. Every mistake costs one.","आपके पास 3 मौके हैं। हर गलती पर एक जाएगा।"],
+ g1:["Sort # items.","# चीज़ें छाँटें।"],g1t:["Each item reaches the drain in # seconds.","हर चीज़ # सेकंड में नाले तक पहुँचेगी।"],
+ g2:["Homes to link: #. Each leaking end counts as a mistake.","जोड़ने हैं घर: #। हर रिसता सिरा एक गलती है।"],g2t:["You have # seconds.","आपके पास # सेकंड हैं।"],
+ g3:["Treat # water samples.","पानी के # नमूने साफ़ करें।"],g3t:["You have # seconds for each. When time is up, the water goes through as it is.","हर नमूने के लिए # सेकंड हैं। समय खत्म होते ही पानी वैसे ही आगे चला जाएगा।"],
+ success:["Mission complete","मिशन पूरा"],failed:["Mission failed","मिशन फेल"],
+ perfect:["No mistakes. The river is a little cleaner.","एक भी गलती नहीं। नदी थोड़ी और साफ़ हुई।"],
+ passed:["You made it. Retry without mistakes to earn all 3 stars.","आपने कर दिखाया। तीनों सितारों के लिए बिना गलती फिर खेलें।"],
+ why1:["Three pieces of waste went to the wrong place, and the river paid for it.","तीन चीज़ें गलत जगह गईं और नुकसान नदी को हुआ।"],
+ why2:["Too many leaks. Turn the pipes until no lit pipe ends in soil, then open the valve.","बहुत ज़्यादा रिसाव। पाइप तब तक घुमाएँ जब तक कोई भरा पाइप मिट्टी में न खुले, फिर वाल्व खोलें।"],
+ why2t:["Time ran out and the sewage overflowed. Start from the plant and work back to the homes.","समय खत्म हुआ और गंदा पानी बह गया। प्लांट से शुरू करके घरों की ओर पाइप जोड़ें।"],
+ why3:["Three samples were treated wrongly. Match each kind of dirt to its tank.","तीन नमूने ठीक से साफ़ नहीं हुए। हर गंदगी को उसके टैंक से मिलाएँ।"],
+ allDone:["The river is alive","नदी ज़िंदा है"],allDoneP:["All 25 levels cleared. Fish are back and the water runs clear.","सभी 25 लेवल पार। मछलियाँ लौट आईं और पानी साफ़ है।"],
+ missed:["Worth remembering from this round","इस बार की याद रखने वाली बातें"],
+ home3:["Try this at home","घर पर यह करें"],
+ tips:[["Keep four bins, and rinse dry recyclables before they go in.","Never flush wipes, pads or cotton buds. They block sewers.","Do not pour cooking oil down the sink. Wipe the pan first."],["चार डिब्बे रखें, और सूखा कचरा धोकर डालें।","वाइप्स, पैड या कॉटन बड फ़्लश न करें। इनसे सीवर जाम होता है।","तेल सिंक में न बहाएँ। पहले बर्तन पोंछ लें।"]]
+};
+const ITEMS=[
+ ["🍌","wet",["Banana peel","केले का छिलका"],["Peels rot into compost within weeks.","छिलके कुछ हफ़्तों में खाद बन जाते हैं।"]],
+ ["🍛","wet",["Leftover food","बचा हुआ खाना"],["Food waste can become compost or biogas.","बचे खाने से खाद या बायोगैस बनती है।"]],
+ ["🥚","wet",["Eggshells","अंडे के छिलके"],["Eggshells add calcium to compost.","अंडे के छिलके खाद में कैल्शियम बढ़ाते हैं।"]],
+ ["🍂","wet",["Dry leaves","सूखी पत्तियाँ"],["Leaves feel dry, but they are organic and compost well.","पत्तियाँ सूखी लगती हैं, पर जैविक हैं और इनसे अच्छी खाद बनती है।"]],
+ ["🫖","wet",["Used tea leaves","चाय पत्ती"],["Tea leaves go straight into compost.","चाय पत्ती सीधे खाद में जाती है।"]],
+ ["📰","dry",["Newspaper","अख़बार"],["Clean paper is easy to recycle.","साफ़ काग़ज़ आसानी से रीसायकल होता है।"]],
+ ["🥫","dry",["Empty tin","खाली टिन"],["Metal can be recycled again and again.","धातु बार-बार रीसायकल हो सकती है।"]],
+ ["🍾","dry",["Glass bottle","काँच की बोतल"],["Glass is dry waste. Rinse it first.","काँच सूखा कचरा है। पहले धो लें।"]],
+ ["📦","dry",["Cardboard box","गत्ते का डिब्बा"],["Flatten it so it takes less room.","इसे चपटा कर दें ताकि जगह कम घेरे।"]],
+ ["🥤","dry",["Plastic cup","प्लास्टिक कप"],["Plastic in a drain blocks it and floods the street.","नाले में प्लास्टिक फँसने से सड़क पर पानी भरता है।"]],
+ ["👶","san",["Used diaper","इस्तेमाल किया डायपर"],["Wrap it securely and keep it out of the other bins.","इसे अच्छी तरह लपेटें और बाकी कचरे से अलग रखें।"]],
+ ["🩸","san",["Sanitary pad","सैनिटरी पैड"],["Wrapping it protects the people who handle waste.","इसे लपेटने से कचरा उठाने वाले सुरक्षित रहते हैं।"]],
+ ["🔋","special",["Dead battery","पुरानी बैटरी"],["Batteries leak metals that poison soil and water.","बैटरी से निकली धातुएँ मिट्टी और पानी में ज़हर घोलती हैं।"]],
+ ["💊","special",["Expired medicine","एक्सपायर दवा"],["Flushed medicine is hard to remove from water.","फ़्लश की गई दवा पानी से निकालना मुश्किल है।"]],
+ ["💡","special",["Old bulb","पुराना बल्ब"],["Some bulbs contain mercury, so they need safe disposal.","कुछ बल्बों में पारा होता है, इसलिए सुरक्षित निपटान ज़रूरी है।"]],
+ ["🎨","special",["Paint can","पेंट का डिब्बा"],["Paint residue is a chemical hazard, not scrap metal.","बचा पेंट रसायन है, इसे कबाड़ में न डालें।"]]
+];
+const DIRT={
+ trash:["🧃",["Rags and plastic","कपड़े और प्लास्टिक"]],sand:["🪨",["Sand and grit","रेत और कंकड़"]],
+ muck:["🟤",["Dissolved muck","घुली हुई गंदगी"]],sludge:["🌫️",["Sludge","गाद"]],germs:["🦠",["Germs","कीटाणु"]]
+};
+const STAGES=[
+ [["Screen","जाली"],["Bars catch rags and plastic","कपड़े और प्लास्टिक रोकती है"],1],
+ [["Grit tank","रेत टैंक"],["Slow flow lets sand sink","धीमे पानी में रेत बैठ जाती है"],1],
+ [["Air tank","हवा टैंक"],["Bacteria eat dissolved muck","बैक्टीरिया घुली गंदगी खाते हैं"],3],
+ [["Settling tank","ठहराव टैंक"],["Sludge sinks to the bottom","गाद नीचे बैठ जाती है"],1],
+ [["Disinfect","कीटाणुनाशन"],["Kills germs in clear water","साफ़ पानी के कीटाणु मारता है"],2]
+];
+const SAMPLES=[
+ [["Street drain after rain","बारिश के बाद सड़क का नाला"],["trash","sand"]],
+ [["Restaurant kitchen","रेस्तराँ की रसोई"],["muck"]],
+ [["Toilets in a school","स्कूल के शौचालय"],["muck","germs"]],
+ [["Drain on festival day","त्योहार के दिन का नाला"],["trash","muck"]],
+ [["Well after a flood","बाढ़ के बाद का कुआँ"],["sand","germs"]],
+ [["Whole town in monsoon","मानसून में पूरा शहर"],["trash","sand","muck","germs"]],
+ [["Cloth market drain","कपड़ा बाज़ार का नाला"],["trash"]],
+ [["Building site","निर्माण स्थल"],["sand"]],
+ [["Old hand pump","पुराना हैंडपंप"],["germs"]],
+ [["Pond beside a fair","मेले के पास का तालाब"],["trash","germs"]],
+ [["Vegetable washing yard","सब्ज़ी धोने की जगह"],["sand","muck"]],
+ [["Flooded street","पानी भरी सड़क"],["trash","sand","germs"]],
+ [["Railway station toilets","रेलवे स्टेशन के शौचालय"],["trash","muck","germs"]],
+ [["Cattle shed","गौशाला"],["sand","muck","germs"]],
+ [["Food market in the rain","बारिश में खाने का बाज़ार"],["trash","sand","muck"]]
+];
+
+/* ---------- State and helpers ---------- */
+let lang=0,calm=false,sound=true,health=15,learned=[],run=0,redraw=()=>{},keyHandler=null;
+const $=s=>document.querySelector(s),main=$("#main");
+const t=k=>T[k][lang],L=a=>a[lang];
+const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+const shuffle=a=>{a=[...a];for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+/* Stars won per level, kept in this browser. */
+let progress=Array(25).fill(0);
+try{const p=JSON.parse(localStorage.getItem("w2wm-stars"));if(Array.isArray(p))progress=progress.map((_,i)=>Math.max(0,Math.min(3,p[i]|0)))}catch{}
+const save=()=>{try{localStorage.setItem("w2wm-stars",JSON.stringify(progress))}catch{}};
+let ac,hiss;
+function audio(){
+  ac=ac||new (window.AudioContext||webkitAudioContext)();
+  if(ac.state==="suspended")ac.resume();
+  if(!hiss){hiss=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=hiss.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1}
+  return ac;
+}
+addEventListener("pointerdown",()=>{if(sound)try{audio()}catch{}});
+/* Waste sounds are made in code, so there are no audio files.
+   ring = pitched part, puff = filtered noise. Times are in seconds. */
+function fade(vol,at,len){const g=ac.createGain();g.gain.setValueAtTime(.0001,at);g.gain.linearRampToValueAtTime(vol,at+.006);g.gain.exponentialRampToValueAtTime(.0001,at+len);g.connect(ac.destination);return g}
+function ring(from,to,len,vol,type="sine",wait=0){const at=ac.currentTime+wait,o=ac.createOscillator();o.type=type;
+  o.frequency.setValueAtTime(from,at);o.frequency.exponentialRampToValueAtTime(to,at+len);o.connect(fade(vol,at,len));o.start(at);o.stop(at+len+.02)}
+function puff(filter,from,to,len,vol,wait=0,q=1){const at=ac.currentTime+wait,n=ac.createBufferSource(),b=ac.createBiquadFilter();n.buffer=hiss;n.loop=true;
+  b.type=filter;b.Q.value=q;b.frequency.setValueAtTime(from,at);b.frequency.exponentialRampToValueAtTime(to,at+len);n.connect(b).connect(fade(vol,at,len));n.start(at,Math.random()*.5);n.stop(at+len+.02)}
+const FX={
+  tick(){ring(880,860,.05,.08,"square")},
+  win(){[523,659,784,1047].forEach((f,i)=>ring(f,f,.28,.16,"triangle",i*.11))},
+  fail(){[392,330,262,175].forEach((f,i)=>ring(f,f*.96,.32,.17,"triangle",i*.16))},
+  grab(){ring(300,520,.07,.12)},
+  squish(){puff("bandpass",500,1500,.13,.5,0,3);puff("bandpass",1100,260,.2,.6,.1,4);ring(170,70,.18,.25,"sine",.08)},
+  crack(){[0,.05,.09,.15].forEach(w=>puff("highpass",2600,3400,.03,.4,w));puff("bandpass",900,400,.1,.25,.17,2)},
+  rustle(){[0,.07,.13,.21,.27].forEach((w,i)=>puff("bandpass",3200+i*350,2300,.08,.28,w,.8))},
+  crinkle(){[0,.04,.07,.13,.16,.23].forEach(w=>puff("highpass",3800,5200,.035,.28,w));ring(230,120,.12,.2,"triangle",.24)},
+  clank(){[523,1187,1741,2630].forEach((f,i)=>ring(f,f*.985,.42-i*.07,.11,"triangle"));puff("highpass",2500,2500,.03,.3);[610,1420].forEach(f=>ring(f,f*.99,.2,.07,"triangle",.17))},
+  clink(){[2093,3322,4810].forEach((f,i)=>ring(f,f,.5-i*.1,.09));[2350,3730].forEach(f=>ring(f,f,.3,.06,"sine",.12))},
+  thud(){ring(150,52,.2,.5);puff("lowpass",700,180,.13,.5)},
+  rattle(){[0,.05,.09,.15,.19,.26].forEach((w,i)=>ring(1500+i%3*320,1200,.035,.12,"square",w))},
+  splash(){ring(620,130,.17,.35);puff("lowpass",3200,350,.55,.5,.07);[.24,.33,.45].forEach((w,i)=>ring(380+i*130,760+i*170,.07,.13,"sine",w))}
+};
+const ITEM_FX={"🍌":"squish","🍛":"squish","🥚":"crack","🍂":"rustle","🫖":"squish","📰":"rustle","🥫":"clank","🍾":"clink","📦":"thud","🥤":"crinkle","👶":"thud","🩸":"rustle","🔋":"clank","💊":"rattle","💡":"clink","🎨":"clank"};
+function fx(name){if(!sound)return;try{audio();FX[name]()}catch{}}
+function beep(good,wait=0){
+  if(!sound)return;
+  try{audio();
+    (good?[520,780]:[220,160]).forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),s=ac.currentTime+wait+i*.09;
+      o.type=good?"sine":"triangle";o.frequency.value=f;g.gain.setValueAtTime(.12,s);g.gain.exponentialRampToValueAtTime(.001,s+.16);
+      o.connect(g).connect(ac.destination);o.start(s);o.stop(s+.17)})}catch{}
+}
+function change(n){health=Math.max(0,Math.min(100,health+n));chrome()}
+function chrome(){
+  document.documentElement.lang=lang?"hi":"en";
+  $("#brand").textContent=t("brand");$("#healthLabel").textContent=t("health");
+  $("#fill").style.width=health+"%";$("#healthNum").textContent=Math.round(health);
+  $("#langBtn").textContent=lang?"English":"हिंदी";$("#langBtn").lang=lang?"en":"hi";
+  $("#calmBtn").textContent=t("calm");$("#calmBtn").setAttribute("aria-pressed",calm);
+  $("#soundBtn").textContent=t("sound");$("#soundBtn").setAttribute("aria-pressed",sound);
+}
+$("#langBtn").onclick=()=>{lang=1-lang;chrome();redraw()};
+$("#calmBtn").onclick=()=>{calm=!calm;chrome();redraw()};
+$("#soundBtn").onclick=()=>{sound=!sound;chrome()};
+addEventListener("keydown",e=>{if(keyHandler&&!e.ctrlKey&&!e.metaKey&&!e.altKey)keyHandler(e)});
+/* Each screen gets a token. Loops and timeouts stop when the token is old. */
+function screen(draw){run++;keyHandler=null;redraw=draw;draw();document.body.classList.toggle("playing",!!$("#step"));document.body.classList.toggle("quick",cur>8);scrollTo(0,0);main.focus({preventScroll:true});return run}
+const later=(id,ms,f)=>setTimeout(()=>{if(id===run)f()},ms);
+function setMsg(text,kind){const m=$("#msg");if(m){m.textContent=text;m.className="msg "+(kind||"")}}
+
+/* ---------- 25 levels. Jobs repeat in turn: sort, pipes, plant. ----------
+   k counts how often that job has come up before (0 to 8), n is the level. */
+const LAST=25,JOBS=["l1","l2","l3"],jobOf=n=>JOBS[(n-1)%3];
+const ease=(from,to,p)=>from*Math.pow(to/from,p);
+const travel=n=>ease(9,2.6,(n-1)/24);            // seconds an item takes to reach the drain
+const sortCount=k=>10+k;                          // items to sort
+const STREETS=[[4,4,1,60],[5,4,2,65],[5,5,2,70],[6,5,2,75],[6,5,3,68],[6,6,3,75],[7,6,3,85],[7,6,4,75]]; // columns, rows, homes, seconds
+const sampleTime=k=>Math.round(ease(40,9,k/7));   // seconds for each water sample
+const sampleCount=k=>Math.min(6,3+(k>>1));
+const riverAt=n=>15+85*(n-1)/LAST;                // river health when level n starts
+let cur=1,lives=3;
+const won=()=>progress.filter(Boolean).length,nextLevel=()=>{const i=progress.findIndex(s=>!s);return i<0?LAST:i+1};
+
+function begin(n){cur=n;lives=3;learned=[];health=riverAt(n);chrome();[sortLevel,pipeLevel,plantLevel][(n-1)%3](n,(n-1)/3|0)}
+function drops(){return`<span class="lives" role="img" aria-label="${t("chances")}: ${lives}">${"💧".repeat(lives)}<i>${"💧".repeat(3-lives)}</i></span>`}
+function lose(k=1){lives=Math.max(0,lives-k);change(-7*k);const l=$(".lives");if(l)l.outerHTML=drops()}
+function hud(){return`<div class="bar"><h2>${t(jobOf(cur))}</h2><span class="count">${t("level")} ${cur} ${t("of")} ${LAST}</span><span class="count" id="step"></span>${drops()}<button class="quiet" id="quit">${t("map")}</button></div>`}
+const bindQuit=()=>$("#quit").onclick=home;
+const CLOCK=`<div class="clock"><div><div id="sand"></div></div><span class="count" id="time"></span></div>`;
+/* Countdown shared by pipes and plant. */
+function countdown(id,total,running,onEnd){
+  let left=total,last=performance.now(),said=6;
+  const show=()=>{const c=$(".clock");if(!c)return;c.hidden=calm;$("#sand").style.width=Math.max(0,left/total*100)+"%";c.classList.toggle("low",left<=5);$("#time").textContent=t("secs")+Math.max(0,Math.ceil(left))};
+  const timer=setInterval(()=>{
+    if(id!==run)return clearInterval(timer);
+    const now=performance.now(),dt=Math.min(.3,(now-last)/1000);last=now;
+    if(running()&&!calm&&!document.hidden){left-=dt;const s=Math.ceil(left);if(s<said&&s>0){said=s;fx("tick")}
+      if(left<=0){left=0;show();clearInterval(timer);return onEnd()}}
+    show();
+  },100);show();
+}
+
+function home(){
+  const n=nextLevel();health=won()===LAST?100:riverAt(n);learned=[];chrome();
+  screen(()=>{main.innerHTML=`<div class="home"><section class="intro"><h1>${t("brand")}</h1><p>${t("introP")}</p>
+    <ul class="jobs"><li class="j0">${t("s1")}</li><li class="j1">${t("s2")}</li><li class="j2">${t("s3")}</li></ul>
+    <button class="go">${t("play")} ${n}</button></section>
+    <nav class="map" aria-label="${t("map")}">${progress.map((s,i)=>`<button class="j${i%3}" data-l="${i+1}" ${i+1>n?"disabled":""} aria-label="${t("level")} ${i+1}, ${t(jobOf(i+1))}${s?`, ${s} ${t("stars")}`:""}">${i+1}<small>${s?"★".repeat(s):""}</small></button>`).join("")}</nav></div>`;
+    $(".go").onclick=()=>brief(n);document.querySelectorAll(".map button").forEach(b=>b.onclick=()=>brief(+b.dataset.l))});
+}
+function brief(n){
+  const k=(n-1)/3|0,j=jobOf(n);health=riverAt(n);chrome();
+  screen(()=>{
+    const goal=j==="l1"?[["g1",sortCount(k)],["g1t",travel(n).toFixed(1)]]:j==="l2"?[["g2",STREETS[k][2]],["g2t",STREETS[k][3]]]:[["g3",sampleCount(k)],["g3t",sampleTime(k)]];
+    main.innerHTML=`<section class="intro"><p class="count">${t("level")} ${n} ${t("of")} ${LAST}</p><h2>${t(j)}</h2><p>${t(j+"p")}</p>${k<2?`<p>${t(j+"q")}</p>`:""}
+     <ul class="learn">${goal.filter((_,i)=>!i||!calm).map(([s,v])=>`<li>${t(s).replace("#",v)}</li>`).join("")}<li>${t("g0")}</li></ul>
+     <div class="actions"><button class="go">${t("begin")}</button><button class="quiet" id="quit">${t("map")}</button></div></section>`;
+    $(".go").onclick=()=>begin(n);bindQuit()});
+}
+/* Mission complete or failed. why is a key in T. */
+function result(win,why){
+  const n=cur,stars=lives,end=win&&n===LAST;
+  if(win){progress[n-1]=Math.max(progress[n-1],stars);save();health=n===LAST?100:riverAt(n+1)}
+  else health=Math.max(3,riverAt(n)-25);
+  chrome();fx(win?"win":"fail");
+  screen(()=>{main.innerHTML=`<section class="intro outcome ${win?"won":"lost"}"><p class="count">${t("level")} ${n} ${t("of")} ${LAST}</p>
+    <h2>${t(end?"allDone":win?"success":"failed")}</h2>
+    ${win?`<p class="stars" role="img" aria-label="${stars} ${t("stars")}">${"★".repeat(stars)}<i>${"★".repeat(3-stars)}</i></p>`:""}
+    <p>${t(end?"allDoneP":win?(stars===3?"perfect":"passed"):why)}</p>
+    <div class="actions">${win&&!end?`<button class="go" id="next">${t("next")}</button>`:""}<button class="${win?"quiet":"go"}" id="retry">${t("retry")}</button><button class="quiet" id="quit">${t("map")}</button></div>
+    ${learned.length?`<h3>${t("missed")}</h3><ul class="learn">${learned.slice(0,4).map(l=>`<li>${L(l)}</li>`).join("")}</ul>`:""}
+    ${end?`<h3>${t("home3")}</h3><ul class="learn">${T.tips[lang].map(x=>`<li>${x}</li>`).join("")}</ul>`:""}</section>`;
+    $("#retry").onclick=()=>begin(n);bindQuit();if($("#next"))$("#next").onclick=()=>brief(n+1)});
+}
+
+/* ---------- Job 1: sorting ---------- */
+function sortLevel(n,k){
+  const total=sortCount(k),items=[...shuffle(ITEMS),...shuffle(ITEMS)].slice(0,total),BINS=["wet","dry","san","special"];
+  let i=0,x=0,busy=false,drag=null,el,msg=["",""],kind="";
+  const id=screen(()=>{
+    main.innerHTML=`${hud()}<div class="beltwrap"><div class="belt"></div></div>
+     <p class="msg" id="msg" role="status"></p>
+     <div class="bins">${BINS.map((b,n)=>`<button class="bin" data-b="${b}" style="background:var(--${b})"><strong>${n+1}. ${t(b)}</strong><small>${t(b+"S")}</small></button>`).join("")}</div>`;
+    bindQuit();document.querySelectorAll(".bin").forEach(b=>b.onclick=()=>choose(b.dataset.b));
+    setMsg(msg[lang],kind);place();
+  });
+  function place(){
+    const it=items[i];if(!it)return;
+    $("#step").textContent=`${t("item")} ${i+1} ${t("of")} ${total}`;
+    $(".item")?.remove();
+    el=document.createElement("div");el.className="item";el.innerHTML=`<b>${it[0]}</b><span>${L(it[2])}</span>`;
+    $(".beltwrap").append(el);el.hidden=busy;move();
+    el.onpointerdown=e=>{if(busy)return;e.preventDefault();fx("grab");drag={sx:e.clientX,sy:e.clientY,dx:0,dy:0};el.setPointerCapture(e.pointerId);el.classList.add("drag")};
+    el.onpointermove=e=>{if(!drag)return;drag.dx=e.clientX-drag.sx;drag.dy=e.clientY-drag.sy;move();
+      const b=under(e);document.querySelectorAll(".bin").forEach(n=>n.classList.toggle("over",n===b))};
+    el.onpointerup=e=>{if(!drag)return;const b=under(e);end();if(b)choose(b.dataset.b)};
+    el.onpointercancel=end;
+  }
+  const under=e=>document.elementsFromPoint(e.clientX,e.clientY).map(n=>n.closest(".bin")).find(Boolean);
+  function end(){drag=null;el.classList.remove("drag");document.querySelectorAll(".bin").forEach(n=>n.classList.remove("over"));move()}
+  function move(){const w=$(".belt").clientWidth-150;el.style.transform=`translate(${x*w+(drag?drag.dx:0)}px,${drag?drag.dy:0}px)`}
+  function choose(b){
+    if(busy||id!==run)return;
+    const it=items[i],ok=b===it[1];
+    if(ok){change(3.4/total);msg=T.right.map((s,n)=>s+it[3][n]);$(`[data-b=${b}]`).classList.add("right")}
+    else{lose();note(it);msg=T.wrong.map((s,n)=>s+T[it[1]][n]+(n?"। ":". ")+it[3][n])}
+    fx(ITEM_FX[it[0]]);done(ok);
+  }
+  function note(it){learned.push([0,1].map(n=>`${it[2][n]}: ${T[it[1]][n]}${n?"। ":". "}${it[3][n]}`))}
+  function done(ok){
+    busy=true;drag=null;kind=ok?"good":"bad";beep(ok,.3);setMsg(msg[lang],kind);el.hidden=true;
+    later(id,ok?ease(1000,350,(n-1)/24):ease(2600,1500,(n-1)/24),()=>{
+      if(!lives)return result(false,"why1");
+      i++;x=0;busy=false;if(i>=total)return result(true);
+      document.querySelectorAll(".bin").forEach(n=>n.classList.remove("right"));place()});
+  }
+  keyHandler=e=>{const n="1234".indexOf(e.key);if(n>=0)choose(BINS[n])};
+  let last=performance.now();
+  (function tick(now){
+    if(id!==run)return;const dt=Math.min(.05,Math.max(0,(now-last)/1000));last=now;
+    if(!busy&&!drag&&!document.hidden){
+      if(calm)x=.35;else x+=dt/travel(n);
+      if(x>=1){const it=items[i];lose();note(it);msg=T.fell.map((s,n)=>s+T[it[1]][n]+(n?"। ":". ")+it[3][n]);fx("splash");done(false)}
+      else move();
+    }
+    requestAnimationFrame(tick);
+  })(last);
+}
+
+/* ---------- Job 2: pipes. Bits: N1 E2 S4 W8 ---------- */
+const DIRS=[[1,0,-1,4],[2,1,0,8],[4,0,1,1],[8,-1,0,2]];
+const spin=m=>((m<<1)&15)|(m>>3);
+function makePuzzle(W,H,homes){
+  // Random spanning tree from the plant, then keep only the branches that reach homes.
+  const plant=(H-1)*W+(Math.random()*W|0),parent=Array(W*H).fill(-1),seen=new Set([plant]),edge=[plant];
+  while(edge.length){
+    const k=Math.random()<.7?edge.length-1:Math.random()*edge.length|0,c=edge[k];
+    const opts=shuffle(DIRS).map(d=>[d,c%W+d[1],(c/W|0)+d[2]]).filter(([,x,y])=>x>=0&&y>=0&&x<W&&y<H&&!seen.has(y*W+x));
+    if(!opts.length){edge.splice(k,1);continue}
+    const [,x,y]=opts[0],n=y*W+x;seen.add(n);parent[n]=c;edge.push(n);
+  }
+  const mask=Array(W*H).fill(0);
+  homes.forEach(h=>{mask[h]|=1;let c=h;while(c!==plant){const p=parent[c],d=DIRS.find(d=>c+d[1]+d[2]*W===p);mask[c]|=d[0];mask[p]|=d[3];c=p}});
+  mask[plant]|=4;
+  const cells=mask.map(m=>m||shuffle([3,5,5,3,7])[0]);
+  const solved=[...cells],turns=cells.map(()=>Math.random()*4|0);
+  cells.forEach((m,n)=>{for(let r=0;r<turns[n];r++)cells[n]=spin(cells[n])});
+  return{W,H,homes,plant,cells,solved};
+}
+function flow(p){
+  const wet=new Set(),q=[],start=p.homes.filter(h=>p.cells[h]&1);let leaks=0;const leakAt=new Set();
+  const reach=s=>{const r=new Set([s]),k=[s];while(k.length){const c=k.pop();links(p,c).forEach(n=>{if(!r.has(n)){r.add(n);k.push(n)}})}return r};
+  let linked=0;
+  start.forEach(h=>{const r=reach(h);r.forEach(c=>wet.add(c));if(r.has(p.plant)&&p.cells[p.plant]&4)linked++});
+  wet.forEach(c=>DIRS.forEach(([b,dx,dy,o])=>{
+    if(!(p.cells[c]&b))return;
+    if(b===1&&p.homes.includes(c)||b===4&&c===p.plant)return;
+    const x=c%p.W+dx,y=(c/p.W|0)+dy;
+    if(x<0||y<0||x>=p.W||y>=p.H||!(p.cells[y*p.W+x]&o)){leaks++;leakAt.add(c)}
+  }));
+  return{wet,linked,leaks,leakAt};
+}
+function links(p,c){return DIRS.filter(d=>p.cells[c]&d[0]).map(([,dx,dy,o])=>{const x=c%p.W+dx,y=(c/p.W|0)+dy;
+  return x<0||y<0||x>=p.W||y>=p.H||!(p.cells[y*p.W+x]&o)?-1:y*p.W+x}).filter(n=>n>=0)}
+const PIPE=m=>{const s=[[1,"M50 50V0"],[2,"M50 50H100"],[4,"M50 50V100"],[8,"M50 50H0"]].filter(a=>m&a[0]).map(a=>a[1]).join("");
+  return`<path d="${s}"/><circle cx="50" cy="50" r="13"/><path class="core" d="${s}"/>`};
+function pipeLevel(n,k){
+  const [W,H,homes,secs]=STREETS[k],p=makePuzzle(W,H,shuffle([...Array(W).keys()]).slice(0,homes)),base=[...p.cells],rot=base.map(()=>0);
+  let closed=false,out=null,f;
+  const id=screen(()=>{
+    const cols=`grid-template-columns:repeat(${W},1fr)`,row=g=>`<div class="ends" style="${cols}">${Array.from({length:W},(_,c)=>`<span>${g(c)}</span>`).join("")}</div>`;
+    main.innerHTML=`${hud()}${CLOCK}<div class="pipes"><div class="gridwrap" style="--r:${W/H}">
+      ${row(c=>p.homes.includes(c)?"🏠":"")}
+      <div class="grid" style="${cols}">${base.map((m,n)=>`<button class="tile" data-n="${n}"><svg viewBox="0 0 100 100" aria-hidden="true">${PIPE(m)}</svg></button>`).join("")}</div>
+      ${row(c=>c===p.plant%W?"🏭":"")}</div>
+     <div class="side"><p>🏠 ${t("home")} &nbsp; 🏭 ${t("plant")}</p><p class="count" id="stat"></p>
+      <p class="msg" id="msg" role="status"></p><button class="go" id="valve">${t("valve")}</button></div></div>`;
+    bindQuit();
+    document.querySelectorAll(".tile").forEach(b=>b.onclick=()=>{if(closed)return;const n=+b.dataset.n;p.cells[n]=spin(p.cells[n]);rot[n]++;update()});
+    $("#valve").onclick=press;update();
+  });
+  function update(){
+    f=flow(p);
+    document.querySelectorAll(".tile").forEach((b,n)=>{
+      b.firstChild.style.transform=`rotate(${rot[n]*90}deg)`;
+      b.classList.toggle("wet",f.wet.has(n));b.classList.toggle("leak",f.leakAt.has(n));
+      const open=[["N","ऊपर","up"],["E","दाएँ","right"],["S","नीचे","down"],["W","बाएँ","left"]].filter((_,k)=>p.cells[n]&1<<k).map(a=>lang?a[1]:a[2]).join(", ");
+      b.setAttribute("aria-label",`${(n/W|0)+1}, ${n%W+1}: ${open}${f.leakAt.has(n)?" ("+t("leaks")+")":""}`);
+    });
+    $("#stat").textContent=`${t("linked")}: ${f.linked} ${t("of")} ${homes}. ${t("leaks")}: ${f.leaks}`;
+    $("#valve").disabled=closed||f.linked<homes;
+    if(out)setMsg(out[0][lang],out[1]);
+  }
+  function press(){
+    if(closed)return;
+    closed=true;const leaks=f.leaks;
+    if(leaks){lose(leaks);fx("splash");learned.push(["A pipe that ends in soil leaks sewage into groundwater, even if the homes are linked.","मिट्टी में खुला पाइप भूजल में गंदगी मिलाता है, भले ही घर जुड़े हों।"])}
+    else{change(3.4);beep(true)}
+    out=leaks?[T.leaked.map(s=>s+leaks),"bad"]:[T.noleak,"good"];
+    update();later(id,1900,()=>result(lives>0,"why2"));
+  }
+  countdown(id,secs,()=>!closed,()=>{closed=true;lose(3);fx("splash");out=[T.over,"bad"];update();later(id,1500,()=>result(false,"why2t"))});
+}
+
+/* ---------- Job 3: treatment plant ---------- */
+function treat(dirt,on){
+  const w=new Set(dirt),used=new Set(),log=[];let failed=false;
+  STAGES.forEach((_,s)=>{
+    if(on.has(s)){
+      const target=["trash","sand","muck","sludge","germs"][s];
+      if(w.has(target)){
+        if(s===4&&(w.has("muck")||w.has("sludge")))failed=true;
+        else{w.delete(target);if(s===2)w.add("sludge")}
+        used.add(s);
+      }
+    }
+    log.push([...w]);
+  });
+  return{left:[...w],unused:[...on].filter(s=>!used.has(s)),failed,log};
+}
+function jar(w){
+  const murk=w.length*.2,pts=[[28,80],[60,92],[44,58],[74,70],[34,98],[66,50]];
+  return`<svg class="jar" viewBox="0 0 104 112" aria-hidden="true"><path d="M14 30h76v66a12 12 0 0 1-12 12H26a12 12 0 0 1-12-12z" fill="#46c4d9"/><path d="M14 30h76v66a12 12 0 0 1-12 12H26a12 12 0 0 1-12-12z" fill="#5d4a22" opacity="${Math.min(.85,murk)}"/>
+   ${w.flatMap((d,k)=>[0,1].map(j=>{const q=pts[(k*2+j)%6];return`<text x="${q[0]-9}" y="${q[1]}" font-size="17">${DIRT[d][0]}</text>`})).join("")}
+   <path d="M10 8h84M14 8v88a12 12 0 0 0 12 12h52a12 12 0 0 0 12-12V8" fill="none" stroke="#fff" stroke-width="5"/></svg>`;
+}
+const NEEDS={trash:[0],sand:[1],muck:[2,3],germs:[4]},needOf=d=>d.flatMap(x=>NEEDS[x]);
+function plantLevel(n,k){
+  const count=sampleCount(k),list=k?shuffle(SAMPLES).slice(0,count):SAMPLES.slice(0,count);
+  (function sample(i){
+    const [name,dirt]=list[i],on=new Set();
+    let phase=0,at=-1,now=dirt,msg=T.pick,kind="";
+    const id=screen(()=>{
+      main.innerHTML=`${hud()}${CLOCK}<div class="sample"><div id="jar"></div><div><h3>${L(name)}</h3><ul class="found"></ul></div></div>
+       <div class="stages">${STAGES.map((s,k)=>`<button class="stage" data-s="${k}"><strong>${L(s[0])}</strong><small>${L(s[1])}</small><em></em></button>`).join("")}</div>
+       <p class="msg" id="msg" role="status"></p><div class="actions"><button class="go"></button></div>`;
+      $("#step").textContent=`${t("sample")} ${i+1} ${t("of")} ${count}`;bindQuit();
+      document.querySelectorAll(".stage").forEach(b=>b.onclick=()=>{if(phase)return;const s=+b.dataset.s;on.has(s)?on.delete(s):on.add(s);update()});
+      $(".go").onclick=press;update();
+    });
+    function update(){
+      $("#jar").innerHTML=jar(now);
+      $(".found").innerHTML=now.map(d=>`<li>${DIRT[d][0]} ${L(DIRT[d][1])}</li>`).join("")||`<li>✓</li>`;
+      document.querySelectorAll(".stage").forEach((b,k)=>{b.setAttribute("aria-pressed",on.has(k));b.classList.toggle("active",k===at);
+        b.querySelector("em").textContent=`${on.has(k)?t("on"):t("off")}, ${t("energy")} ${STAGES[k][2]}`});
+      const g=$(".go");g.disabled=phase===1||!phase&&!on.size;g.textContent=t(phase<2?"release":!lives||i===count-1?"seeResult":"nextSample");
+      setMsg(msg[lang],kind);
+    }
+    function press(){
+      if(phase===2)return!lives?result(false,"why3"):i===count-1?result(true):sample(i+1);
+      if(phase)return;
+      phase=1;msg=["",""];update();const r=treat(dirt,on),step=reduced?200:ease(500,220,k/7);
+      STAGES.forEach((_,s)=>later(id,s*step,()=>{at=s;now=r.log[s];update()}));
+      later(id,5*step,()=>{
+        at=-1;phase=2;const names=(a,g)=>a.map(g).join(", "),un=k=>names(r.unused,s=>STAGES[s][0][k]);
+        if(r.left.length||r.unused.length){
+          lose();kind="bad";
+          msg=r.left.length?[0,1].map(k=>(r.failed?T.dead[k]:"")+T.left[k]+names(r.left,d=>DIRT[d][1][k])+(k?"।":".")+(r.unused.length?T.alsoWaste[k]+un(k)+(k?"।":"."):"")):[0,1].map(k=>T.waste[k]+un(k)+(k?"।":"."));
+          learned.push([0,1].map(k=>`${name[k]}: ${names(needOf(dirt),s=>STAGES[s][0][k])}`));
+        }else{change(3.4/count);kind="good";msg=T.clean}
+        beep(kind==="good");update();
+      });
+    }
+    countdown(id,sampleTime(k),()=>!phase,press);
+  })(0);
+}
+
+/* ---------- River ---------- */
+(function river(){
+  const c=$("#river"),g=c.getContext("2d");let W,H,shown=15,last=0;
+  const size=()=>{const d=Math.min(2,devicePixelRatio||1);W=c.clientWidth;H=c.clientHeight;c.width=W*d;c.height=H*d;g.setTransform(d,0,0,d,0,0)};
+  new ResizeObserver(()=>{size();paint(performance.now())}).observe(c);size();
+  const rnd=n=>{const s=Math.sin(n*127.1)*43758.5;return s-Math.floor(s)};
+  const mix=(a,b,k)=>`rgb(${a.map((v,i)=>Math.round(v+(b[i]-v)*k))})`;
+  function wave(y,amp,len,sp,s,col){g.fillStyle=col;g.beginPath();g.moveTo(0,H);for(let x=0;x<=W+8;x+=8)g.lineTo(x,y+Math.sin(x/len+s*sp)*amp);g.lineTo(W,H);g.fill()}
+  function paint(ms){
+    const s=reduced?3:ms/1000,k=shown/100;
+    g.fillStyle="#5a2a27";g.fillRect(0,0,W,H);
+    wave(16,4,60,.8,s,mix([116,106,62],[126,214,222],k));
+    wave(28,4,80,-.6,s,mix([88,82,48],[27,138,158],k));
+    wave(H*.62,5,110,.4,s,mix([66,60,36],[18,106,128],k));
+    const span=W+120,scale=Math.min(1,W/900);
+    const weeds=Math.floor(k*14*Math.max(.5,scale));g.lineCap="round";g.lineWidth=5;g.strokeStyle="#2f9e62";
+    for(let i=0;i<weeds;i++){const x=rnd(i+40)*W,h=20+rnd(i+60)*28;g.beginPath();g.moveTo(x,H);g.quadraticCurveTo(x+Math.sin(s+i)*7,H-h*.5,x+Math.sin(s*1.1+i)*10,H-h);g.stroke()}
+    const fish=Math.round(Math.max(0,shown-25)/75*14*Math.max(.55,scale));
+    for(let i=0;i<fish;i++){
+      const dir=i%2?1:-1,sp=16+rnd(i)*24,raw=(rnd(i+9)*span+s*sp)%span,x=dir>0?raw-60:W+60-raw,y=46+rnd(i+3)*(H-76)+Math.sin(s+i)*4,r=8+rnd(i+7)*7;
+      g.fillStyle=["#f6b92f","#ff8a66","#ffffff"][i%3];
+      g.beginPath();g.ellipse(x,y,r,r*.5,0,0,7);g.fill();
+      g.beginPath();g.moveTo(x-dir*r*.8,y);g.lineTo(x-dir*r*1.6,y-r*.5);g.lineTo(x-dir*r*1.6,y+r*.5);g.fill();
+      g.fillStyle="#1c2b36";g.beginPath();g.arc(x+dir*r*.55,y-r*.1,1.6,0,7);g.fill();
+    }
+    const junk=Math.round((100-shown)/100*16*Math.max(.55,scale));g.font="22px sans-serif";g.textAlign="center";
+    for(let i=0;i<junk;i++){const x=(rnd(i+20)*span+s*9)%span-60,y=24+Math.sin(s*1.3+i)*3+(i%4===3?H*.4:0);
+      g.save();g.translate(x,y+8);g.rotate(Math.sin(s*.7+i)*.3);g.fillText(["🥤","🛍️","🥫","📦"][i%4],0,0);g.restore()}
+  }
+  (function loop(ms){
+    if(ms-last>30){last=ms;const before=shown;shown+=(health-shown)*(reduced?1:.05);
+      if(!document.hidden&&(!reduced||before!==shown))paint(ms)}
+    requestAnimationFrame(loop);
+  })(0);
+})();
+home();
+/* Fonts are optional and load last, so a slow or blocked network never stops the game. */
+["baloo-2@5/600","baloo-2@5/800","mukta@5/400","mukta@5/600"].forEach(f=>{
+  const l=document.createElement("link");l.rel="stylesheet";l.href=`https://cdn.jsdelivr.net/npm/@fontsource/${f}.css`;document.head.append(l)});
+</script>
+</body>
+</html>
